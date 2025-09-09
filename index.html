@@ -1,0 +1,703 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <title>畑日記 階上小学校ver.</title>
+  <style>
+    body { font-family: sans-serif; text-align: center; }
+    canvas { border: 2px solid #333; background: #cce6cc; margin-top: 10px; }
+    #recordArea { display:none; margin-top:20px; }
+    textarea { width: 300px; height: 100px; }
+
+　　#recordsList {
+    margin-top: 15px;
+  }
+  #recordsList .name {
+    margin-bottom: 10px;
+    font-weight: bold;
+  }
+  #recordsList table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+  #recordsList th, #recordsList td {
+    border: 1px solid #333;
+    padding: 6px;
+    text-align: left;
+  }
+  #recordsList th {
+    background: #f0f0f0;
+  </style>
+</head>
+<body>
+  <h1>畑日記(階上小学校ver.)</h1>
+  <canvas id="gameCanvas" width="600" height="500"></canvas><br>
+  <button onclick="resetLevel()">レベルをリセット</button>
+
+  <div id="recordArea">
+  <h2>作業記録</h2>
+  <input type="date" id="recordDate"><br><br>
+  <input type="text" id="recordCrop" placeholder="作物名"><br><br>
+  <input type="text" id="recordWeather" placeholder="天気"><br><br>
+  <input type="text" id="recordName" placeholder="なまえ"><br><br>
+  <textarea id="recordText" placeholder="作業内容を自由に記録してください"></textarea><br>
+  <button onclick="saveRecord()">保存</button>
+  <button onclick="showRecords()">きろくぼを見る</button>
+  <button onclick="closeRecord()">閉じる</button>
+</div>
+
+　<div id="recordsPage" style="display:none; margin-top:20px; border:1px solid #333; padding:10px; background:#fff;">
+  <h3>記録簿</h3>
+  <div id="recordsList"></div>
+  <button onclick="printRecords()">印刷</button>
+  <button onclick="closeRecords()">閉じる</button>
+  <button onclick="resetRecords()">作業記録をリセット</button>
+</div>
+
+
+  <script>
+    const canvas = document.getElementById("gameCanvas");
+    const ctx = canvas.getContext("2d");
+
+    // === 画像ロード ===
+    const schoolImg = new Image();
+    const farmImg = new Image();
+    const playerImg = new Image();
+    const principalImg = new Image();
+
+    const enemyGrassImg = new Image();
+    const enemyMouseImg = new Image();
+    const enemyBearImg = new Image();
+
+    const actionSeedingImg = new Image();
+    const actionWateringImg = new Image();
+    const actionWeedingImg = new Image();
+    const actionFertilizeImg = new Image();
+    const actionHarvestImg = new Image();
+
+    schoolImg.src = "img/school.png";
+    farmImg.src   = "img/farm.png";
+    playerImg.src = "img/student.png";
+    principalImg.src = "img/principal.png";
+
+    enemyGrassImg.src = "img/enemy_grass.png";
+    enemyMouseImg.src = "img/enemy_mouse.png";
+    enemyBearImg.src  = "img/enemy_bear.png";
+
+    actionSeedingImg.src   = "img/action_seeding.png";
+    actionWateringImg.src  = "img/action_watering.png";
+    actionWeedingImg.src   = "img/action_weeding.png";
+    actionFertilizeImg.src = "img/action_fertilize.png";
+    actionHarvestImg.src   = "img/action_harvest.png";
+
+    const allyDogImg = new Image();
+    const allyCatImg = new Image();
+    const allyOldmanImg = new Image();
+    const allyTeacherImg = new Image();
+
+    allyDogImg.src     = "img/ally_dog.png";
+    allyCatImg.src     = "img/ally_cat.png";
+    allyOldmanImg.src  = "img/ally_oldman.png";
+    allyTeacherImg.src = "img/ally_teacher.png";
+
+
+    // === 状態管理 ===
+    let commandIndex = 0;
+    const mainCommands = ["移動する", "作業記録をつける", "遊ぶ"];
+
+    let farmCommandIndex = 0;
+    const farmCommands = ["作業する", "帰る"];
+
+    let workCommandIndex = 0;
+    const workCommands = ["種まき", "水やり", "草取り", "肥料まき", "収穫",  "戻る"];
+
+    const battleCommands = ["たたかう", "どうぐ", "たすけをよぶ", "にげる"];
+    let battleCommandIndex = 0;
+
+    const itemCommands = ["かま", "じょうろ", "スコップ", "戻る"];
+    let itemCommandIndex = 0;
+
+    const allies = ["いぬ", "ねこ", "きんじょのおっさん（せんとうりょく5）", "きょうとうせんせい"];
+
+    let inRecord = false;
+    let inTicTacToe = false;   // 〇×ゲーム中かどうか
+    let inMap = false;
+    let inFarmMenu = false;
+    let inWorkMenu = false;
+    let inBattle = false;
+    let inItemMenu = false;
+
+    // プレイヤーは学校前からスタート
+    let playerX = 120;
+    let playerY = 200;
+    // 校長先生の初期位置
+    let principalX = 300;
+    let principalY = 150;
+
+    let level = parseInt(localStorage.getItem("playerLevel") || "1");
+    let currentEnemy = null;
+    let board = Array(9).fill(null);  // 3x3 の盤面
+    let currentCell = 0;              // プレイヤーのカーソル位置
+
+
+    // === メニュー ===
+    function drawMenu() {
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#000";
+      ctx.font = "20px sans-serif";
+      ctx.fillText("学校にいます。コマンドを選んでください", 120, 80);
+      mainCommands.forEach((cmd, i) => {
+        if (i === commandIndex) ctx.fillText("▶ " + cmd, 220, 140 + i * 30);
+        else ctx.fillText("  " + cmd, 220, 140 + i * 30);
+      });
+      ctx.fillText("Lv." + level, 10, 480);
+    }
+
+    function executeCommand() {
+  const cmd = mainCommands[commandIndex];
+  if (cmd === "移動する") {
+    inMap = true;
+    drawMap();
+  }
+  else if (cmd === "作業記録をつける") {
+    openRecord();
+  }
+  else if (cmd === "遊ぶ") {
+    inTicTacToe = true;
+    resetTicTacToe();
+    drawTicTacToe();
+  }
+} // ← 半角の閉じ括弧に修正
+
+    // === 保存 ===
+    function saveRecord(){
+      const date = document.getElementById("recordDate").value;
+      const crop = document.getElementById("recordCrop").value;
+      const weather = document.getElementById("recordWeather").value;
+      const name = document.getElementById("recordName").value;
+      const text = document.getElementById("recordText").value;
+
+      let records = JSON.parse(localStorage.getItem("farmRecords") || "[]");
+      records.push({date, crop, weather, name, text});
+      localStorage.setItem("farmRecords", JSON.stringify(records));
+
+      alert("保存しました！");
+    }
+
+
+    // === マップ ===
+    function drawMap() {
+      
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillStyle = "#aaa";
+      ctx.fillRect(canvas.width/2 - 50, 0, 100, canvas.height);
+      ctx.fillRect(0, canvas.height/2 - 50, canvas.width, 100);
+      ctx.drawImage(schoolImg, 40, 40, 200, 150);
+      ctx.drawImage(farmImg, canvas.width - 240, canvas.height - 190, 200, 150);
+      ctx.drawImage(playerImg, playerX, playerY, 32, 32);
+　　　ctx.drawImage(principalImg, principalX, principalY, 64, 64);
+      ctx.fillStyle = "#000"; ctx.fillText("Lv." + level, 10, 480);
+　　　　　
+    }
+
+    // === 畑メニュー ===
+    function drawFarmMenu() {
+      inFarmMenu = true; inMap = false;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillText("畑に着きました。コマンドを選んでください", 120, 80);
+      farmCommands.forEach((cmd, i) => {
+        if (i === farmCommandIndex) ctx.fillText("▶ " + cmd, 220, 140 + i * 30);
+        else ctx.fillText("  " + cmd, 220, 140 + i * 30);
+      });
+      ctx.fillText("Lv." + level, 10, 480);
+    }
+
+    function executeFarmCommand() {
+      const cmd = farmCommands[farmCommandIndex];
+      if (cmd === "作業する") { drawWorkMenu(); }
+      else if (cmd === "帰る") {
+        inFarmMenu = false;   // ★ 畑メニューを抜ける
+        inMap = false;        // ★ マップ状態も解除
+        inWorkMenu = false;
+        inBattle = false;
+        inItemMenu = false;
+        playerX = 120;
+        playerY = 200;
+        ctx.clearRect(0,0,canvas.width,canvas.height);
+        ctx.fillText("学校に向かいます…", 220, 250);
+        setTimeout(drawMenu, 2000);
+      } 
+    }
+
+    // === 作業 ===
+    function drawWorkMenu() {
+      inWorkMenu = true; inFarmMenu = false;
+      ctx.clearRect(0, 0, canvas.width, canvas.height);
+      ctx.fillText("どの作業をしますか？", 200, 80);
+      workCommands.forEach((cmd, i) => {
+        if (i === workCommandIndex) ctx.fillText("▶ " + cmd, 220, 140 + i * 30);
+        else ctx.fillText("  " + cmd, 220, 140 + i * 30);
+      });
+    }
+
+    function executeWorkCommand() {
+      const cmd = workCommands[workCommandIndex];
+      if (cmd === "戻る") { drawFarmMenu(); return; }
+
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.fillStyle = "#000"; ctx.font = "20px sans-serif";
+
+      if (cmd === "草取り") {
+        currentEnemy = "草のモンスター";
+        ctx.drawImage(actionWeedingImg, 220,150,128,128);
+        setTimeout(drawBattleMenu,1500);
+      }
+      else if (cmd === "肥料まき") {
+        currentEnemy = "ねずみ";
+        ctx.drawImage(actionFertilizeImg, 220,150,128,128);
+        setTimeout(drawBattleMenu,1500);
+      }
+      else if (cmd === "収穫") {
+        currentEnemy = "クマ";
+        ctx.drawImage(actionHarvestImg, 220,150,128,128);
+        setTimeout(drawBattleMenu,1500);
+      }
+      else {
+        // 種まき、水やり、観察記録
+        if (cmd === "種まき") {
+    ctx.drawImage(actionSeedingImg,220,150,128,128);
+    ctx.fillText("種をまきました！Lvアップ！", 160, 320);
+    increaseLevel();
+    setTimeout(() => { drawWorkMenu(); }, 2000);  // ★ 2秒後に戻す
+  }
+  else if (cmd === "水やり") {
+    ctx.drawImage(actionWateringImg,220,150,128,128);
+    ctx.fillText("水をやりました！Lvアップ！", 160, 320);
+    increaseLevel();
+    setTimeout(() => { drawWorkMenu(); }, 2000);  // ★ 2秒後に戻す
+  }  
+    }
+}
+
+    // === バトル ===
+    function drawBattleMenu() {
+      inBattle = true; inWorkMenu = false;
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.fillText(currentEnemy+" が現れた！",220,80);
+      if (currentEnemy==="草のモンスター") ctx.drawImage(enemyGrassImg,230,100,128,128);
+      if (currentEnemy==="ねずみ") ctx.drawImage(enemyMouseImg,230,100,128,128);
+      if (currentEnemy==="クマ") ctx.drawImage(enemyBearImg,230,100,128,128);
+      battleCommands.forEach((cmd,i)=>{ if(i===battleCommandIndex) ctx.fillText("▶ "+cmd,220,280+i*30); else ctx.fillText("  "+cmd,220,280+i*30);});
+    }
+
+    function executeBattleCommand(){
+      const cmd=battleCommands[battleCommandIndex];
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      if(cmd==="たたかう"){
+        if(currentEnemy==="クマ"){ctx.fillText("クマには勝てなかった…GAME OVER",120,250);}
+        else{ctx.fillText(currentEnemy+" を倒した！",180,250);increaseLevel();}
+      }else if(cmd==="どうぐ"){inItemMenu=true;drawItemMenu();return;}
+      else if(cmd==="たすけをよぶ"){
+  const ally = allies[Math.floor(Math.random()*allies.length)];
+
+  // 味方画像の位置（中央上あたり）
+  let imgX = 220, imgY = 80;
+
+  if(ally==="いぬ"){
+    ctx.drawImage(allyDogImg, imgX, imgY, 128, 128);
+    ctx.fillText("いぬ が駆けつけた！",200,250);
+    if(currentEnemy==="クマ"){
+      if(Math.random()<0.2){
+        ctx.fillText("スーパーいぬ必殺！勝利",160,280); increaseLevel();
+      } else {
+        ctx.fillText("クマは逃げていった！",180,280);
+      }
+    } else {
+      ctx.fillText(currentEnemy+" は逃げた！",180,280);
+    }
+  }
+  else if(ally==="ねこ"){
+    ctx.drawImage(allyCatImg, imgX, imgY, 128, 128);
+    ctx.fillText("ねこ が駆けつけた！",200,250);
+    ctx.fillText("ねこは役に立たなかった…敗北",160,280);
+  }
+  else if(ally==="きんじょのおっさん（せんとうりょく5）"){
+    ctx.drawImage(allyOldmanImg, imgX, imgY, 128, 128);
+    ctx.fillText("おっさん が駆けつけた！",200,250);
+    ctx.fillText("おっさん増援！クマは逃げた！",160,280);
+  }
+  else if(ally==="きょうとうせんせい"){
+    ctx.drawImage(allyTeacherImg, imgX, imgY, 128, 128);
+    ctx.fillText("きょうとうせんせい が駆けつけた！",180,250);
+    ctx.fillText("必殺の一撃！勝利！！",180,280); increaseLevel();
+  }
+
+
+      }else if(cmd==="にげる"){ctx.fillText("逃げ出した…",220,250);}
+      setTimeout(()=>{inBattle=false;drawFarmMenu();},2500);
+    }
+
+    // === アイテム ===
+    function drawItemMenu(){
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      ctx.fillText("どうぐを選んでください",200,80);
+      itemCommands.forEach((cmd,i)=>{if(i===itemCommandIndex) ctx.fillText("▶ "+cmd,220,160+i*30); else ctx.fillText("  "+cmd,220,160+i*30);});
+    }
+
+    function executeItemCommand(){
+      const cmd=itemCommands[itemCommandIndex];
+      ctx.clearRect(0,0,canvas.width,canvas.height);
+      if(cmd==="戻る"){inItemMenu=false;drawBattleMenu();return;}
+      if(currentEnemy==="草のモンスター"){if(cmd==="じょうろ"){ctx.fillText("水をかけてしまった！負け",180,250);}else{ctx.fillText("草を退治！勝利",200,250);increaseLevel();}}
+      else if(currentEnemy==="ねずみ"){if(cmd==="じょうろ"){ctx.fillText("ねずみは逃げた！勝敗なし",180,250);}else{ctx.fillText("ねずみ退治！勝利",200,250);increaseLevel();}}
+      else if(currentEnemy==="クマ"){ctx.fillText("どうぐでは勝てない…敗北",160,250);}
+      setTimeout(()=>{inItemMenu=false;inBattle=false;drawFarmMenu();},2500);
+    }
+
+    // === 作業記録 ===
+    function openRecord() { document.getElementById("recordArea").style.display = "block"; inRecord = true; }
+    function closeRecord() { document.getElementById("recordArea").style.display = "none"; inRecord = false; drawMenu(); }
+    function printRecord() {
+      const date = document.getElementById("recordDate").value;
+      const text = document.getElementById("recordText").value;
+      const printWindow = window.open("", "PRINT", "height=400,width=600");
+      printWindow.document.write("<h1>作業記録</h1>");
+      printWindow.document.write("<p>日付: " + date + "</p>");
+      printWindow.document.write("<pre>" + text + "</pre>");
+      printWindow.document.close(); printWindow.focus(); printWindow.print(); printWindow.close();
+    }
+
+// === 〇×ゲーム ===
+function drawTicTacToe(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.font = "40px sans-serif";
+  ctx.textAlign = "center";
+
+  for(let i=0;i<9;i++){
+    let x = 150 + (i%3)*100;
+    let y = 100 + Math.floor(i/3)*100;
+    ctx.strokeRect(x-40,y-40,80,80);
+
+    if(board[i]){
+      ctx.fillText(board[i], x, y+10);
+    }
+    if(i===currentCell){
+      ctx.strokeStyle="red";
+      ctx.strokeRect(x-42,y-42,84,84);
+      ctx.strokeStyle="black";
+    }
+  }
+  ctx.textAlign = "left";
+}
+
+
+// === 勝敗判定 ===
+function checkWin(player){
+  const lines=[[0,1,2],[3,4,5],[6,7,8],
+               [0,3,6],[1,4,7],[2,5,8],
+               [0,4,8],[2,4,6]];
+  return lines.some(line=>line.every(i=>board[i]===player));
+}
+
+function cpuMove(){
+  let emptyCells = board.map((v,i)=>v?null:i).filter(v=>v!==null);
+  let choice = emptyCells[Math.floor(Math.random()*emptyCells.length)];
+  board[choice] = "×";
+}
+
+function resetTicTacToe(){
+  board = Array(9).fill(null);
+  currentCell = 0;
+}
+
+
+    // === キー操作 ===
+    document.addEventListener("keydown", (e) => {
+  if (inRecord) return;
+
+  // === 〇×ゲーム中の操作 ===
+  if (inTicTacToe) {
+    if(e.key==="ArrowUp")   currentCell = (currentCell-3+9)%9;
+    if(e.key==="ArrowDown") currentCell = (currentCell+3)%9;
+    if(e.key==="ArrowLeft") currentCell = (currentCell+8)%9;
+    if(e.key==="ArrowRight")currentCell = (currentCell+1)%9;
+    if(e.key==="Enter"){
+      if(!board[currentCell]){
+        board[currentCell] = "〇";
+        if(checkWin("〇")){
+          alert("あなたの勝ち！");
+          inTicTacToe=false; drawMenu(); return;
+        }
+        if(board.every(cell=>cell!==null)){
+          alert("引き分け！");
+          inTicTacToe=false; drawMenu(); return;
+        }
+        cpuMove();
+        if(checkWin("×")){
+          alert("コンピュータの勝ち！");
+          inTicTacToe=false; drawMenu(); return;
+        }
+      }
+    }
+    drawTicTacToe();
+    return; // ← ここで処理を終わらせる（下に流さない）
+  }
+
+  // === それ以外（マップ、メニュー、バトルなど） ===
+  if (inMap) {
+    if (e.key==="ArrowUp") playerY = Math.max(0, playerY - 10);
+    if (e.key==="ArrowDown") playerY = Math.min(canvas.height - 32, playerY + 10);
+    if (e.key==="ArrowLeft") playerX = Math.max(0, playerX - 10);
+    if (e.key==="ArrowRight") playerX = Math.min(canvas.width - 32, playerX + 10);
+    drawMap();
+    if(playerX > canvas.width - 240 && playerY > canvas.height - 190){
+      inMap=false; drawFarmMenu();
+    }
+    // ★ 学校に戻る判定
+  if (playerX < 240 && playerY < 190) {
+    inMap = false;
+    ctx.clearRect(0,0,canvas.width,canvas.height);
+    ctx.fillText("学校に戻ります…", 220, 250);
+    setTimeout(drawMenu, 2000);
+  }
+    // ★ 校長先生との接触判定を追加
+    let dx = playerX - principalX;
+    let dy = playerY - principalY;
+  if (Math.abs(dx) < 32 && Math.abs(dy) < 32) {
+    inMap = false;
+    startPrincipalBattle();   // 校長先生バトル開始
+  }
+  
+  }
+  else if(inFarmMenu){
+    if(e.key==="ArrowUp"){
+      farmCommandIndex=(farmCommandIndex-1+farmCommands.length)%farmCommands.length;
+      drawFarmMenu();
+    }
+    else if(e.key==="ArrowDown"){
+      farmCommandIndex=(farmCommandIndex+1)%farmCommands.length;
+      drawFarmMenu();
+    }
+    else if(e.key==="Enter"){ executeFarmCommand(); }
+  }
+  else if(inWorkMenu){
+    if(e.key==="ArrowUp"){
+      workCommandIndex=(workCommandIndex-1+workCommands.length)%workCommands.length;
+      drawWorkMenu();
+    }
+    else if(e.key==="ArrowDown"){
+      workCommandIndex=(workCommandIndex+1)%workCommands.length;
+      drawWorkMenu();
+    }
+    else if(e.key==="Enter"){ executeWorkCommand(); }
+  }
+  else if(inBattle){
+    if(currentEnemy==="校長先生"){
+    if(e.key==="ArrowUp"){battleCommandIndex=(battleCommandIndex-1+4)%4;drawPrincipalBattleMenu();}
+    else if(e.key==="ArrowDown"){battleCommandIndex=(battleCommandIndex+1)%4;drawPrincipalBattleMenu();}
+    else if(e.key==="Enter"){executePrincipalBattleCommand();}
+  } else {
+    if(e.key==="ArrowUp"){
+      battleCommandIndex=(battleCommandIndex-1+battleCommands.length)%battleCommands.length;
+      drawBattleMenu();
+    }
+    else if(e.key==="ArrowDown"){
+      battleCommandIndex=(battleCommandIndex+1)%battleCommands.length;
+      drawBattleMenu();
+    }
+    else if(e.key==="Enter"){ executeBattleCommand(); }
+  }
+  }
+  else if(inItemMenu){
+    if(e.key==="ArrowUp"){
+      itemCommandIndex=(itemCommandIndex-1+itemCommands.length)%itemCommands.length;
+      drawItemMenu();
+    }
+    else if(e.key==="ArrowDown"){
+      itemCommandIndex=(itemCommandIndex+1)%itemCommands.length;
+      drawItemMenu();
+    }
+    else if(e.key==="Enter"){ executeItemCommand(); }
+  }
+  else {
+    if(e.key==="ArrowUp"){
+      commandIndex=(commandIndex-1+mainCommands.length)%mainCommands.length;
+      drawMenu();
+    }
+    else if(e.key==="ArrowDown"){
+      commandIndex=(commandIndex+1)%mainCommands.length;
+      drawMenu();
+    }
+    else if(e.key==="Enter"){ executeCommand(); }
+  }
+});
+
+   
+function showRecords(){
+  document.getElementById("recordsPage").style.display = "block";
+  let records = JSON.parse(localStorage.getItem("farmRecords") || "[]");
+
+  // 日付順にソート（新しい順）
+  records.sort((a, b) => new Date(a.date) - new Date(b.date));
+
+  let list = document.getElementById("recordsList");
+  list.innerHTML = "";
+
+  if(records.length === 0){
+    list.innerHTML = "<p>まだ記録がありません。</p>";
+    return;
+  }
+
+  // 直近の名前をタイトル下に表示
+  const latestName = records[0].name || "（未入力）";
+  list.innerHTML += `<div class="name">なまえ：${latestName}</div>`;
+
+  // 表を作成
+  let table = "<table>";
+  table += "<tr><th>日付け</th><th>作物名</th><th>作業内容</th></tr>";
+
+  records.forEach(r=>{
+    table += `<tr>
+                <td>${r.date}</td>
+                <td>${r.crop}</td>
+                <td>${r.text}</td>
+              </tr>`;
+  });
+
+  table += "</table>";
+  list.innerHTML += table;
+}
+
+function closeRecords(){
+  document.getElementById("recordsPage").style.display = "none";
+}
+
+function printRecords(){
+  let records = JSON.parse(localStorage.getItem("farmRecords") || "[]");
+  const printWindow = window.open("", "PRINT", "height=400,width=600");
+  printWindow.document.write("<h1>記録簿</h1>");
+  records.forEach(r=>{
+    printWindow.document.write(`<p><b>${r.date}</b> 作物:${r.crop} 天気:${r.weather} 名前:${r.name}<br>${r.text}</p><hr>`);
+  });
+  printWindow.document.close();
+  printWindow.focus();
+  printWindow.print();
+  printWindow.close();
+}
+
+// 校長先生をランダムに動かす
+function movePrincipal(){
+  if (!inMap) return; // マップ画面でのみ移動
+  const dir = Math.floor(Math.random()*4);
+  if (dir===0) principalX += 10;
+  if (dir===1) principalX -= 10;
+  if (dir===2) principalY += 10;
+  if (dir===3) principalY -= 10;
+
+  // 画面外に出ないように制御
+  principalX = Math.max(0, Math.min(canvas.width-32, principalX));
+  principalY = Math.max(0, Math.min(canvas.height-32, principalY));
+
+  drawMap();
+}
+setInterval(movePrincipal, 1000); // 1秒ごとに移動
+
+
+function startPrincipalBattle(){
+  inBattle = true;
+  currentEnemy = "校長先生";
+  drawPrincipalBattleMenu();
+}
+
+function drawPrincipalBattleMenu(){
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+  ctx.fillText("校長先生が現れた！",200,80);
+  ctx.drawImage(principalImg,230,100,128,128);
+
+  const principalCommands = ["たたかう","あいさつ","たすけをよぶ","にげる"];
+  principalCommands.forEach((cmd,i)=>{
+    if(i===battleCommandIndex) ctx.fillText("▶ "+cmd,220,280+i*30);
+    else ctx.fillText("  "+cmd,220,280+i*30);
+  });
+}
+
+function executePrincipalBattleCommand(){
+  const principalCommands = ["たたかう","あいさつ","たすけをよぶ","にげる"];
+  const cmd = principalCommands[battleCommandIndex];
+
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  if(cmd==="たたかう"){
+    ctx.fillText("校長先生とはたたかえない…",160,250);
+  }
+  else if(cmd==="あいさつ"){
+    ctx.fillText("おはようございます！",160,250);
+    ctx.fillText("はい、おはようございます。",180,280);
+    setTimeout(()=>{inBattle=false;inMap=true;drawMap();},2000);
+    return;
+  }
+  else if(cmd==="たすけをよぶ"){
+  const ally = allies[Math.floor(Math.random()*allies.length)];
+  ctx.clearRect(0,0,canvas.width,canvas.height);
+
+  // 味方画像の表示位置（中央上あたり）
+  let imgX = 220, imgY = 80;
+
+  if(ally==="いぬ"){
+    ctx.drawImage(allyDogImg, imgX, imgY, 128, 128);
+    ctx.fillText("いぬ が駆けつけた！",200,250);
+    ctx.fillText("いぬは校長先生の仲間になった！",160,280);
+  }
+  else if(ally==="ねこ"){
+    ctx.drawImage(allyCatImg, imgX, imgY, 128, 128);
+    ctx.fillText("ねこ が駆けつけた！",200,250);
+    ctx.fillText("ねこはにげだした！",160,280);
+  }
+  else if(ally==="きんじょのおっさん（せんとうりょく5）"){
+    ctx.drawImage(allyOldmanImg, imgX, imgY, 128, 128);
+    ctx.fillText("おっさん が駆けつけた！",200,250);
+    ctx.fillText("おっさんはあいさつして去った！",160,280);
+  }
+  else if(ally==="きょうとうせんせい"){
+    ctx.drawImage(allyTeacherImg, imgX, imgY, 128, 128);
+    ctx.fillText("きょうとうせんせい が駆けつけた！",180,250);
+    ctx.fillText("きょうとうせんせいは…にげた！",180,280);
+  }
+setTimeout(drawPrincipalBattleMenu,2000);
+  }
+  else if(cmd==="にげる"){
+    ctx.fillText("校長先生からはにげられない！",160,250);
+  }
+  setTimeout(drawPrincipalBattleMenu,2000);
+}
+
+function increaseLevel() {
+  level++;
+  localStorage.setItem("playerLevel", level);
+}
+
+// === 作業記録のリセット ===
+function resetRecords(){
+  if(confirm("本当に作業記録をリセットしますか？\nこの操作は元に戻せません。")){
+    localStorage.removeItem("farmRecords");
+    alert("作業記録をリセットしました。");
+    showRecords(); // 画面を更新
+  }
+}
+
+// === レベルのリセット ===
+function resetLevel(){
+  if(confirm("本当にレベルをリセットしますか？")){
+    level = 1;
+    localStorage.setItem("playerLevel", level);
+    alert("レベルを1にリセットしました。");
+    drawMenu(); // メニュー画面を更新して反映
+  }
+}
+
+
+    // === 起動時 ===
+    window.onload = () => { drawMenu(); };
+  </script>
+</body>
+</html>
